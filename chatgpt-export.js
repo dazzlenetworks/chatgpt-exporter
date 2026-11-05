@@ -637,10 +637,14 @@
     // A box in the newer layout can hold its body as bare text after a title row,
     // with no <p> around it. Only a <p> ends a paragraph when rendered, so that
     // text would run straight into the next block. Each run of text and inline
-    // elements directly inside a box is wrapped in a <p> of its own.
+    // elements directly inside a box is wrapped in a <p> of its own. A grid's
+    // items hold captions the same way, and a row can hold a badge beside its
+    // paragraph. A row inside a paragraph is a source chip's, and stays inline.
     function wrapBareBoxText(container) {
         const inline = /^(a|b|code|em|i|span|strong)$/;
-        container.querySelectorAll('[data-d-component="box"]').forEach(box => {
+        const holders = '[data-d-component="box"], [data-d-component="grid-item"], [data-d-component="row"]';
+        container.querySelectorAll(holders).forEach(box => {
+            if (box.closest('p')) return;
             let run = [];
             const wrap = () => {
                 if (run.some(node => /\S/.test(node.textContent || ''))) {
