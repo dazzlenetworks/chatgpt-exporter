@@ -760,17 +760,16 @@
                 part && part.kind === (i % 2 === 0 ? 'step' : 'arrow'));
             if (!alternates) return;
 
-            const label = text => `"${text.replace(/"/g, '#quot;')}"`;
             const steps = parts.filter(part => part.kind === 'step');
             const lines = ['flowchart TD'];
 
             steps.forEach((step, i) => {
-                lines.push(`    n${i + 1}[${label(step.lines.join('<br/>'))}]`);
+                lines.push(`    n${i + 1}[${mermaidLabel(step.lines.join('<br/>'))}]`);
             });
             parts.forEach((part, i) => {
                 if (part.kind !== 'arrow') return;
                 const from = i / 2 + 0.5;
-                lines.push(`    n${from} -->|${label(part.lines[0])}| n${from + 1}`);
+                lines.push(`    n${from} -->|${mermaidLabel(part.lines[0])}| n${from + 1}`);
             });
 
             replaceElementWithMarkdown(stack, `\n\n\`\`\`mermaid\n${lines.join('\n')}\n\`\`\`\n\n`);
@@ -779,10 +778,125 @@
         return container;
     }
 
-    // A stack of boxes can also be joined by bare arrow icons, with no label and
-    // no box of their own, which extractFlowcharts does not draw. stripNoise
-    // would remove them with every other svg and leave the stack as unrelated
-    // paragraphs, so each becomes an arrow on a line of its own.
+    function mermaidLabel(text) {
+        return `"${text.replace(/"/g, '#quot;')}"`;
+    }
+
+    function paragraphLines(paragraphs) {
+        return paragraphs.map(p => (p.textContent || '').replace(/\s+/g, ' ').trim());
+    }
+
+    const layerEdges = { 'arrow-down-up': '<-->', 'arrow-down': '-->' };
+
+    // The edge a stack's child stands for: a bare arrow icon, or a box holding
+    // nothing else. Null for anything that is not an arrow.
+    function layerEdge(child) {
+        const only = child.children.length === 1 ? child.children[0] : null;
+        const isBox = child.getAttribute('data-d-component') === 'box';
+        const icon = isBox && !cleanText(child.textContent || '') ? only : child;
+        if (icon?.getAttribute('data-d-component') !== 'icon') return null;
+
+        const name = (icon.getAttribute('data-icon-name') || '').replace(/^lucide:/, '');
+        return layerEdges[name] || null;
+    }
+
+    // The lines of a box of paragraphs, an optional icon aside. Null if it holds
+    // anything else, or nothing.
+    function nodeLines(box) {
+        const children = Array.from(box.children)
+            .filter(child => child.getAttribute('data-d-component') !== 'icon');
+        if (!children.length || !children.every(child => child.tagName.toLowerCase() === 'p')) return null;
+
+        const lines = paragraphLines(children);
+        return lines.every(Boolean) ? lines : null;
+    }
+
+    // A grid's items as node lines. An item holds its paragraphs directly or in
+    // one box.
+    function gridNodes(grid) {
+        const nodes = Array.from(grid.children).map(item => {
+            const inner = item.children.length === 1 &&
+                item.children[0].getAttribute('data-d-component') === 'box';
+            return nodeLines(inner ? item.children[0] : item);
+        });
+
+        return nodes.length && nodes.every(Boolean) ? nodes : null;
+    }
+
+    // A layer is a box of paragraphs, a grid, or a box holding a grid with
+    // paragraphs around it, which together title the grid. Null for anything else.
+    function diagramLayer(el) {
+        const isGrid = child => child.getAttribute('data-d-component') === 'grid';
+        if (isGrid(el)) {
+            const nodes = gridNodes(el);
+            return nodes && { title: [], nodes };
+        }
+        if (el.getAttribute('data-d-component') !== 'box') return null;
+
+        const children = Array.from(el.children)
+            .filter(child => child.getAttribute('data-d-component') !== 'icon');
+        const grids = children.filter(isGrid);
+        if (!grids.length) {
+            const lines = nodeLines(el);
+            return lines && { lines };
+        }
+
+        const rest = children.filter(child => !isGrid(child));
+        const title = paragraphLines(rest);
+        if (grids.length !== 1 || !rest.every(child => child.tagName.toLowerCase() === 'p') ||
+            !title.every(Boolean)) return null;
+
+        const nodes = gridNodes(grids[0]);
+        return nodes && { title, nodes };
+    }
+
+    function layerMermaid(layer, id) {
+        if (layer.lines) return [`    ${id}[${mermaidLabel(layer.lines.join('<br/>'))}]`];
+
+        // Mermaid needs a label to keep a subgraph's name out of the drawing.
+        const title = mermaidLabel(layer.title.join('<br/>') || ' ');
+        return [
+            `    subgraph ${id}[${title}]`,
+            ...layer.nodes.map((lines, i) =>
+                `        ${id}${String.fromCharCode(97 + i)}[${mermaidLabel(lines.join('<br/>'))}]`),
+            '    end'
+        ];
+    }
+
+    // A stack of layers joined by bare arrow icons is drawn as a Mermaid flowchart
+    // too, each grid as a subgraph holding its boxes, and edges joining layer to
+    // layer as drawn, rather than every box to every box. Paragraphs after the
+    // last layer are a note on the diagram and follow it. As with
+    // extractFlowcharts a stack that does not fit is left alone, for
+    // extractBareArrows to keep its arrows as text.
+    function extractLayeredDiagrams(container) {
+        container.querySelectorAll('[data-d-component="box"]').forEach(stack => {
+            const parts = Array.from(stack.children);
+            const notes = [];
+            while (parts.length && parts[parts.length - 1].tagName.toLowerCase() === 'p') {
+                notes.unshift(parts.pop());
+            }
+            if (parts.length < 3 || parts.length % 2 === 0) return;
+
+            const layers = parts.filter((part, i) => i % 2 === 0).map(diagramLayer);
+            const edges = parts.filter((part, i) => i % 2 === 1).map(layerEdge);
+            if (!layers.every(Boolean) || !edges.every(Boolean)) return;
+
+            const lines = ['flowchart TD'];
+            layers.forEach((layer, i) => lines.push(...layerMermaid(layer, `n${i + 1}`)));
+            edges.forEach((edge, i) => lines.push(`    n${i + 1} ${edge} n${i + 2}`));
+
+            const after = paragraphLines(notes).filter(Boolean).join('\n\n');
+            replaceElementWithMarkdown(stack, `\n\n\`\`\`mermaid\n${lines.join('\n')}\n\`\`\`\n\n${after}\n\n`);
+        });
+
+        return container;
+    }
+
+    // A stack of boxes joined by bare arrow icons that extractLayeredDiagrams
+    // could not draw still has its arrows. stripNoise would remove them with
+    // every other svg and leave the stack as unrelated paragraphs, so each
+    // becomes an arrow on a line of its own.
     function extractBareArrows(container) {
         const arrows = { 'arrow-down-up': '↕', 'arrow-down': '↓' };
         container.querySelectorAll('[data-d-component="box"] > [data-d-component="icon"]').forEach(icon => {
@@ -905,6 +1019,7 @@
         wrapBareBoxText(processed);
         extractCards(processed);
         extractFlowcharts(processed);
+        extractLayeredDiagrams(processed);
         extractBareArrows(processed);
         stripNoise(processed);
         extractRadioGroups(processed);
