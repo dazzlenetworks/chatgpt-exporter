@@ -476,69 +476,93 @@
             // elements, which used to supply the second newline; the newer layout
             // has none, and a paragraph on the very next line after a list is read
             // as part of its last item. cleanText collapses any surplus.
-            const isOrdered = list.tagName.toLowerCase() === 'ol';
-            const markdown = renderList(list, isOrdered ? 0 : 0);
+            const markdown = renderList(list);
             replaceElementWithMarkdown(list, `\n\n${markdown}\n\n`);
         });
 
         return container;
     }
 
-    function renderList(list, depth = 0) {
+    // A list item's blocks in order: each paragraph as text, each nested list
+    // rendered at the item's indent. The newer layout holds an item's content in
+    // plain <div> wrappers, so those are walked through rather than flattened.
+    function listItemBlocks(item, indent) {
+        const blocks = [];
+        let inlineParts = [];
 
+        // Join with no separator: text nodes already carry their own spacing, so
+        // a separator would add stray spaces where inline markup or streaming
+        // markers split the text (e.g. "8: 00").
+        const endParagraph = () => {
+            const text = cleanText(inlineParts.join(''));
+            if (text) blocks.push({ text });
+            inlineParts = [];
+        };
 
-        const isOrdered = list.tagName.toLowerCase() === 'ol';
-        const items = Array.from(list.children).filter(child => child.tagName?.toLowerCase() === 'li');
-
-        return items.map((item, index) => {
-            const marker = isOrdered ? `${index + 1}. ` : '- ';
-            const indent = '  '.repeat(depth);
-            const childBlocks = [];
-            const inlineParts = [];
-
-            Array.from(item.childNodes).forEach(child => {
-                if (child.nodeType === Node.TEXT_NODE) {
-                    inlineParts.push(child.textContent || '');
-                    return;
-                }
-
-                if (child.nodeType !== Node.ELEMENT_NODE) {
-                    return;
-                }
-
-                const tag = child.tagName.toLowerCase();
-                if (tag === 'ul' || tag === 'ol') {
-                    childBlocks.push(renderList(child, depth + 1));
-                } else if (tag === 'p') {
-                    inlineParts.push(cleanText(renderInline(child)));
-                } else {
-                    inlineParts.push(renderInline(child));
-                }
-
-            });
-
-            // Join with no separator: text nodes already carry their own
-            // spacing, so a separator would add stray spaces where inline
-            // markup or streaming markers split the text (e.g. "8: 00").
-            const firstLine = cleanText(inlineParts.join(''));
-            const lines = [];
-
-            if (firstLine) {
-                const splitLines = firstLine.split('\n');
-                lines.push(`${indent}${marker}${splitLines[0]}`);
-                splitLines.slice(1).forEach(line => {
-                    lines.push(`${indent}  ${line}`);
-                });
-            } else {
-                lines.push(`${indent}${marker}`.trimEnd());
+        const visit = child => {
+            if (child.nodeType === Node.TEXT_NODE) {
+                inlineParts.push(child.textContent || '');
+                return;
             }
 
-            childBlocks.forEach(block => {
-                lines.push(block);
-            });
+            if (child.nodeType !== Node.ELEMENT_NODE) {
+                return;
+            }
 
-            return lines.join('\n');
-        }).join('\n');
+            const tag = child.tagName.toLowerCase();
+            if (tag === 'ul' || tag === 'ol') {
+                endParagraph();
+                blocks.push({ list: renderList(child, indent) });
+            } else if (tag === 'p') {
+                endParagraph();
+                inlineParts.push(renderInline(child));
+                endParagraph();
+            } else if (tag === 'div' && !child.hasAttribute('data-d-component')) {
+                child.childNodes.forEach(visit);
+            } else {
+                inlineParts.push(renderInline(child));
+            }
+        };
+
+        item.childNodes.forEach(visit);
+        endParagraph();
+
+        return blocks;
+    }
+
+    // An item of one paragraph stays tight, however deep its nested list. A
+    // second paragraph needs blank lines around the item's blocks, or a renderer
+    // runs it into the one before, and a list holding such an item is spaced
+    // throughout. Blocks are indented by the marker's width, which is what a
+    // renderer needs to keep them inside the item: three for a number, two for a
+    // bullet.
+    function renderList(list, indent = '') {
+        const isOrdered = list.tagName.toLowerCase() === 'ol';
+        const items = Array.from(list.children).filter(child => child.tagName?.toLowerCase() === 'li');
+        let spaced = false;
+
+        const rendered = items.map((item, index) => {
+            const marker = isOrdered ? `${index + 1}. ` : '- ';
+            const inner = indent + ' '.repeat(marker.length);
+            const blocks = listItemBlocks(item, inner);
+            const paragraphs = blocks.filter(block => block.text).length;
+            if (paragraphs > 1) spaced = true;
+
+            const parts = blocks.map(block => block.list || block.text
+                .split('\n')
+                .map(line => (line ? inner + line : ''))
+                .join('\n'));
+
+            if (blocks[0]?.text) {
+                parts[0] = `${indent}${marker}${parts[0].slice(inner.length)}`;
+            } else {
+                parts.unshift(`${indent}${marker}`.trimEnd());
+            }
+
+            return parts.join(paragraphs > 1 ? '\n\n' : '\n');
+        });
+
+        return rendered.join(spaced ? '\n\n' : '\n');
     }
 
 
