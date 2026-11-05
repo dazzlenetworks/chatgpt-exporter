@@ -291,6 +291,9 @@
     // above the editor, alongside the copy and edit controls. Strip the editor and
     // the controls and whatever remains is the label.
     function readCodeLanguage(pre, codeEl) {
+        const declared = languageToken(codeEl?.getAttribute('data-code-language') || '');
+        if (declared) return declared;
+
         const className = codeEl?.className || '';
         const match = className.match(/language-([\w]+)/);
         if (match) return match[1];
@@ -333,13 +336,23 @@
         return lang ? { lang, label } : null;
     }
 
+    // A block carrying data-code-language shows the same word just above it, as
+    // a label beside the copy control. Left in place it would export as a
+    // paragraph above the fence.
+    function removeDeclaredLabel(pre, lang) {
+        const label = pre.previousElementSibling;
+        if (label && (label.textContent || '').trim().toLowerCase() === lang) label.remove();
+    }
+
     function extractCodeBlocks(container) {
         container.querySelectorAll('pre').forEach(pre => {
             const codeEl = pre.querySelector('code');
             const code = readCodeText(pre, codeEl);
             let lang = readCodeLanguage(pre, codeEl);
 
-            if (!lang) {
+            if (lang && codeEl?.hasAttribute('data-code-language')) {
+                removeDeclaredLabel(pre, lang);
+            } else if (!lang) {
                 const sibling = readSiblingLabel(pre);
                 if (sibling) {
                     lang = sibling.lang;
