@@ -208,13 +208,45 @@
         const children = Array.from(node.childNodes).map(renderInline).join('');
 
         if (tag === 'br') return '\n';
-        if (tag === 'strong' || tag === 'b') return children ? `**${children}**` : '';
-        if (tag === 'em' || tag === 'i') return children ? `*${children}*` : '';
+        if (tag === 'strong' || tag === 'b') {
+            return node.parentElement?.closest('strong, b') ? children : wrapMarkers(children, '**');
+        }
+        if (tag === 'em' || tag === 'i') return wrapMarkers(children, '*');
         if (tag === 'code') return children;
         if (tag === 'a') return renderLink(node, children);
         if (tag === 'p') return children ? `${children}\n\n` : '';
 
         return children;
+    }
+
+    // Spaces at the edge of a run go outside its markers, since `**word **` does
+    // not render as bold.
+    function wrapMarkers(text, marker) {
+        const [, before, body, after] = text.match(/^(\s*)([\s\S]*?)(\s*)$/);
+        return body ? `${before}${marker}${body}${marker}${after}` : text;
+    }
+
+    // The stylex layout marks a bold run with a generated class on a plain span,
+    // and a class name can change without warning, so the run is recognised by
+    // the weight the page gives it. A clone has no computed style: the weight is
+    // read on the live nodes, which are walked beside the clone's so the page is
+    // left untouched, and the clone's span becomes a <strong>. Only the outermost
+    // run counts, since what it holds inherits its weight, and a heading is bold
+    // anyway.
+    function markBoldRuns(live, clone) {
+        const runs = '[data-d-component="text"][data-d-inline]';
+        const copies = clone.querySelectorAll(runs);
+
+        live.querySelectorAll(runs).forEach((run, i) => {
+            if (Number(getComputedStyle(run).fontWeight) < 600) return;
+            if (run.closest('h1, h2, h3, h4, h5, h6')) return;
+            if (run.parentElement?.closest(runs) &&
+                Number(getComputedStyle(run.parentElement.closest(runs)).fontWeight) >= 600) return;
+
+            const strong = document.createElement('strong');
+            while (copies[i].firstChild) strong.appendChild(copies[i].firstChild);
+            copies[i].replaceWith(strong);
+        });
     }
 
     // Render an anchor as Markdown, keeping the URL that the surrounding text
@@ -1012,7 +1044,10 @@
         if (!container) return '';
 
         const processed = container.cloneNode(true);
-        if (!isUser) normalizeWhitespace(processed);
+        if (!isUser) {
+            markBoldRuns(container, processed);
+            normalizeWhitespace(processed);
+        }
         extractCodeBlocks(processed);
         extractEntityReferences(processed);
         extractSourceCitations(processed);
