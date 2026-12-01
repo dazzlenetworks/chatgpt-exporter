@@ -57,13 +57,15 @@ A filename starts with the time of the export. Where the conversation's start is
 
 ### Reloading it in place
 
-Pasting the script again on a page where it is already running **reloads it** rather than stacking a second copy: the existing rail and its observers are torn down and a fresh rail is built from the new code. The console prints `reloaded` instead of `ready` to confirm it replaced the running copy.
+Pasting the script again on a page where it is already running **reloads it** rather than stacking a second copy: the existing rail and its observers are torn down and a fresh rail is built from the new code. That holds for a copy your userscript manager installed as well as for an earlier paste. The console prints `reloaded` instead of `ready` to confirm it replaced the running copy.
 
 This is how you move to a newer version of the script without reloading the page — which matters when reloading would lose an unsaved conversation.
 
+The **×** at the rail's top-right corner unloads the exporter from the page altogether — every copy, the rail and everything it was watching — without reloading. Use it to rule the exporter out when a page misbehaves, or to clear the way before pasting a fresh copy. Under a userscript manager its menu commands stay listed until the page reloads, and still work.
+
 ### Reading the rail
 
-The rail carries its name, a status dot, and three buttons.
+The rail carries its name, a status dot, three buttons, and the **×** that unloads it.
 
 **The green dot reports the script, not the conversation**, so it is always lit. It means the exporter loaded and is running on this page. Beneath it, a number appears giving the count of conversation turns it can currently see — and no number at all when there is no conversation.
 

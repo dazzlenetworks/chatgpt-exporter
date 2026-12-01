@@ -1811,6 +1811,35 @@
         // declaration and would wipe the custom properties the palette sets.
         applyPalette(panel);
 
+        // Unloads every copy of the exporter on the page, through the same signal a
+        // new copy sends — so a hang can be checked with the exporter gone, and a
+        // fresh copy pasted in. Never disabled: it is wanted most when nothing works.
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.textContent = '×';
+        close.title = 'Unload ChatGPT Exporter from this page';
+        close.setAttribute('aria-label', 'Unload ChatGPT Exporter from this page');
+        close.setAttribute('data-exporter-close', '');
+        close.style.cssText = [
+            'position:absolute',
+            'top:-7px',
+            'right:-7px',
+            'width:16px',
+            'height:16px',
+            'padding:0',
+            'display:flex',
+            'align-items:center',
+            'justify-content:center',
+            'border-radius:999px',
+            `border:1px solid ${BORDER}`,
+            `background:${SURFACE}`,
+            `color:${MUTED}`,
+            'font:600 12px/1 ui-sans-serif,system-ui,sans-serif',
+            'cursor:pointer'
+        ].join(';');
+        close.addEventListener('click', () => document.dispatchEvent(new Event(UNLOAD_EVENT)));
+        panel.appendChild(close);
+
         // Broken over two lines, which in a vertical writing mode makes two columns
         // rather than a longer run. It costs no width — the rail is as wide as its
         // tiles — and takes about 40px off the rail's height.
@@ -1916,7 +1945,7 @@
         // leave the dot sitting above a few pixels of nothing.
         count.style.display = label ? '' : 'none';
 
-        panel.querySelectorAll('button').forEach(button => {
+        panel.querySelectorAll('button:not([data-exporter-close])').forEach(button => {
             button.disabled = !turns;
             button.style.opacity = turns ? '1' : '.35';
             button.style.cursor = turns ? 'pointer' : 'default';
@@ -1951,16 +1980,36 @@
     // re-pasting onto the live page is a real workflow rather than an edge case.
     const GLOBAL_KEY = '__chatgptExporter';
 
-    // Returns true when it replaced an instance a previous paste left running,
-    // false on a first load — the caller reports which happened.
+    // The signal every running copy listens for, and tears itself down on. A DOM
+    // event, not the global above, because a userscript manager may run its copy
+    // against a wrapped `window` that a console paste cannot see — the two copies
+    // never meet through a global, but they share the document. A plain Event
+    // with no `detail`: in Firefox a `detail` object crossing from the page into
+    // an extension's script world is wrapped or refused.
+    const UNLOAD_EVENT = 'chatgpt-exporter:unload';
+
+    // Returns true when it replaced a copy already running on the page, false on
+    // a first load — the caller reports which happened.
     function installPanel() {
-        // Dispose the previous paste's instance first, so the page ends up with
-        // exactly one rail wired to this code and one set of observers, rather than
-        // a stale rail whose buttons still call the old code and a second set of
-        // observers stacked on top.
+        // A rail already on the page means another copy is running, whichever
+        // script world it lives in.
+        const reloaded = !!document.getElementById(PANEL_ID);
+
+        // Clear every other copy first, so the page ends up with exactly one rail
+        // wired to this code and one set of observers. Sent before this copy
+        // listens, or it would hear its own signal and unload itself.
+        document.dispatchEvent(new Event(UNLOAD_EVENT));
+
+        // A copy from before the event existed only answers to the global, and only
+        // in the same script world.
         const previous = window[GLOBAL_KEY];
-        const reloaded = !!(previous && typeof previous.teardown === 'function');
-        if (reloaded) previous.teardown();
+        if (previous && typeof previous.teardown === 'function') previous.teardown();
+
+        // Whatever rail is left belongs to a copy that heard neither — an older one
+        // in another script world. Never adopt it: its buttons call that copy's
+        // code. Removed once; if that copy rebuilds, it finds this copy's rail by
+        // its id and leaves it standing, so the two cannot fight.
+        document.getElementById(PANEL_ID)?.remove();
 
         syncPanel();
 
@@ -1988,19 +2037,28 @@
         const media = matchMedia('(prefers-color-scheme: dark)');
         media.addEventListener('change', schedule);
 
-        // Everything this instance leaves on the page, gathered so the next paste
+        // Everything this instance leaves on the page, gathered so one signal
         // removes all of it: the pending timer, both observers, the media listener,
-        // any open preview and its key handler, and the rail itself.
-        window[GLOBAL_KEY] = {
+        // any open preview and its key handler, the rail itself, and the listener
+        // that brought it here.
+        const handle = {
             teardown() {
                 clearTimeout(pending);
                 bodyObserver.disconnect();
                 rootObserver.disconnect();
                 media.removeEventListener('change', schedule);
+                document.removeEventListener(UNLOAD_EVENT, handle.teardown);
                 closePreview();
                 document.getElementById(PANEL_ID)?.remove();
+                if (window[GLOBAL_KEY] === handle) delete window[GLOBAL_KEY];
             }
         };
+
+        document.addEventListener(UNLOAD_EVENT, handle.teardown);
+
+        // Kept for a copy from before the event, which looks here for something to
+        // tear down before it installs.
+        window[GLOBAL_KEY] = handle;
 
         return reloaded;
     }
