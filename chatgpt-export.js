@@ -1568,7 +1568,9 @@
 
             const box = document.createElement('input');
             box.type = 'checkbox';
-            box.style.cssText = 'margin:0;cursor:pointer';
+            // ChatGPT's stylesheet sets `appearance:none` on inputs, which leaves a
+            // native checkbox 0x0 with nothing to paint. Inline outranks the page's rule.
+            box.style.cssText = 'margin:0;cursor:pointer;appearance:auto;-webkit-appearance:checkbox';
             box.addEventListener('change', () => {
                 stamp = box.checked ? started : now;
                 name.textContent = buildExportName('md', stamp);
